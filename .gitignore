@@ -1,0 +1,19 @@
+# 虚拟环境（千万别传，几百兆）
+.venv/
+venv/
+
+# 环境变量（保护你的 Key）
+.env
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+
+# VS Code 配置
+.vscode/
+
+# Docker 本地数据
+docker_data/
+
+# 手动备份的文件
+*bk_*.py
