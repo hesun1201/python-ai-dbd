@@ -37,8 +37,14 @@ The `bonus` table DOES NOT contain a `deptno` or `empno` column. It only has `en
 ### Rule 2: Commission (`comm`) vs. Base Salary (`sal`)
 The `emp.comm` column is nullable. For roles like `CLERK` or `ANALYST`, `comm` is `NULL`. When calculating total compensation, treat `NULL` as `0` (e.g., `COALESCE(comm, 0) + sal`). However, when calculating the "average commission rate", exclude `NULL` values to avoid skewed data.
 
+**Total Compensation Definition**: Total Compensation = `sal + COALESCE(comm, 0)`. It **DOES NOT** include `bonus` (append-only historical ledger, not part of recurring compensation). If a user asks about "total package including bonus", respond with INSUFFICIENT CONTEXT.
+
+**Disambiguation — "average commission"**: Always means "average commission **amount**". Use `AVG(comm)` (SQL AVG automatically excludes NULL). If user explicitly says "commission **rate**", respond with INSUFFICIENT CONTEXT — no rate column exists in schema.
+
 ### Rule 3: Headcount Exclusion Rule
-When the user asks for "headcount" or "number of employees" in a department, you must exclude the `PRESIDENT` role. The business considers the President as a corporate-level figure, not department headcount.
+When the user asks for "headcount" or "number of employees" **in a department**, you MUST exclude the `PRESIDENT` role. The business considers the President as a corporate-level figure, not department headcount.
+
+**Scope clarification**: This exclusion applies to **per-department** headcount **only**. For **company-wide** headcount, PRESIDENT IS counted (total = all rows in `emp`). PRESIDENT's `deptno` in this dataset is `10`.
 
 ### Rule 4: Department 40 Reality Check
 Department 40 (`OPERATIONS`) exists in the `dept` table, but currently has ZERO employees assigned. If a user asks to list employees in OPERATIONS, you MUST state explicitly that the department currently has no employees BEFORE providing the SQL.
@@ -46,6 +52,8 @@ Department 40 (`OPERATIONS`) exists in the `dept` table, but currently has ZERO 
 ## 5. Join Paths
 - **`emp` to `dept`**: `emp.deptno = dept.deptno` (Many-to-One)
 - **`emp` to `bonus`**: `emp.ename = bonus.ename` (One-to-Many, join via Name, NOT ID)
+
+**Constraint — `ename` uniqueness**: `emp.ename` is **assumed unique** for join purposes in this dataset. Because `ename` is a text field, not a primary key, verify with `SELECT ename, COUNT(*) FROM emp GROUP BY ename HAVING COUNT(*) > 1` before production use. If duplicates exist, `emp ⋈ bonus` will produce cartesian products.
 
 ## 6. DDL Appendix (Schema Definitions)
 ```sql

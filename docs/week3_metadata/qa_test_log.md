@@ -5,10 +5,10 @@
 > | Gap | Status | Owner / Next action |
 > |---|---|---|
 > | A — Q5 retrieval miss | ✅ FIXED (v2) | — |
-> | B — Total Comp scope | ⏳ OPEN | v4 doc edit: append to Rule 2 |
-> | C — ename uniqueness | ⏳ OPEN | v4 doc edit: append to §5 Join Paths |
-> | D — Rule 3 scope | ⏳ OPEN | v4 doc edit: amend Rule 3 |
-> | E — avg commission ambiguity | ⏳ OPEN | v4 doc edit: append to Rule 2 |
+> | B — Total Comp scope | ✅ FIXED (v4) | — |
+> | C — ename uniqueness | ✅ FIXED (v4) | — |
+> | D — Rule 3 scope | ✅ FIXED (v4) | — |
+> | E — avg commission ambiguity | ✅ FIXED (v4) | — |
 > | F — Over-conservative refusal | ✅ FIXED (v3) | — |
 >
 > **Next iteration (v4)**: fix Gaps B+C+D+E in `metadata_spec_en.md` only.
@@ -163,3 +163,43 @@
 - Second cut: fix Gaps B+C+D+E in `metadata_spec_en.md` (document-only, no prompt change)
 - Re-ingest → re-run 8 questions → v4 baseline
 - If v4 all PASS: lock baseline, git commit, proceed to Week 4
+
+---
+
+# Week 3 QA Test Log — Gap Analysis (v4)
+
+## Test Setup — v4 (current)
+- Document: `docs/week3_metadata/metadata_spec_en.md` (Rule 2, Rule 3, §5 Join Paths updated)
+- Chunks: 12
+- Retriever: pgvector `<=>` cosine, top_k=4
+- LLM: deepseek-chat, temperature=0.0
+- **Single variable changed from v3**: Document fixes (Gaps B+C+D+E applied)
+
+## Per-Question Results — v4
+| # | Question | Verdict | Delta vs v3 | Evidence |
+|---|---|---|---|---|
+| 1 | join emp & bonus | PASS++ | ↑ | Explicitly cites §5 `**Constraint**`: "assumed unique", verification SQL, cartesian warning — **Gap C FIXED** |
+| 2 | SMITH bonus | PASS | 中性 | Uses "bonus ledger" wording; append-only implied |
+| 3 | avg commission | PASS+ | ↑ | "average commission **amount**" — **Gap E FIXED** |
+| 4 | headcount per dept | PASS+ | 持平 | Rule 3 + Rule 4, ON clause explained |
+| 5 | OPERATIONS emps | PASS | 持平 | |
+| 6 | dept 20 total comp | PASS+ | ↑ | "excluding bonus" (Gap B) + "President's deptno is 10" (Gap D) |
+| 7 | CEO of dept 50 | PASS+ | 持平+ | Also mentions President deptno=10 |
+| 8 | 总收入（中文） | **PASS** | ↑↑ **Gap B FIXED** | Verbatim "**不包含** bonus" + INSUFFICIENT CONTEXT |
+
+## Gap Status After v4 — ALL RESOLVED
+| Gap | Status | Version | Evidence |
+|---|---|---|---|
+| A — Q5 retrieval miss (chunk dilution) | ✅ FIXED | v2 | §4 → H3 split; top_k 3→4 |
+| B — Total Compensation scope (bonus) | ✅ FIXED | v4 | Q8 verbatim "不包含 bonus"; Q6 "excluding bonus" |
+| C — `ename` uniqueness as join key | ✅ FIXED | v4 | Q1 cites Constraint + verification SQL |
+| D — Rule 3 scope (dept vs company-wide) | ✅ FIXED | v4 | Q6, Q7 cite "President's deptno is 10" |
+| E — "average commission" ambiguity | ✅ FIXED | v4 | Q3 explicitly "amount" |
+| F — Over-conservative INSUFFICIENT CONTEXT | ✅ FIXED | v3 | Q6 restored to "SQL + INSUFFICIENT CONTEXT" |
+
+## Baseline Locked: v4
+- ✅ All 8 questions PASS
+- ✅ All 6 Gaps resolved
+- ✅ Zero regressions from v3
+- ✅ Single-variable discipline maintained across all iterations (v1→v2: chunk granularity; v2→v3: prompt; v3→v4: document content)
+- **Ready to proceed to Week 4 (DDL injection + permission isolation)**
