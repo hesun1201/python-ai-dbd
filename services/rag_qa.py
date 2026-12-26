@@ -5,18 +5,68 @@ from core.db import get_db_connection
 from core.embedding import get_embedding
 
 
-def retrieve_chunks(question: str, top_k: int = 3) -> list:
-    """向量检索 metadata_docs，返回最匹配的 top_k 个 chunk"""
+def retrieve_chunks(question: str, top_k: int = 4, fetch_multiplier: int = 5) -> list:
+    """
+    混合检索：向量路 + 全文路，RRF 融合。
+    - 每路各取 top_k * fetch_multiplier 条（默认 4*5 = 20）
+    - FULL OUTER JOIN 后按 RRF 分数降序
+    - 取 top_k 条 chunk_content 返回
+
+    注意：参数顺序必须与 SQL 中 %s 出现顺序严格一致。
+    """
     query_vector = get_embedding(question)
+    fetch_k = top_k * fetch_multiplier  # 20
+
     conn, cursor = get_db_connection()
     try:
         sql = """
-            SELECT chunk_content
+        WITH vector_ranked AS (
+            SELECT id,
+                   ROW_NUMBER() OVER (ORDER BY embedding <=> %s::vector) AS v_rank
             FROM metadata_docs
             ORDER BY embedding <=> %s::vector
-            LIMIT %s;
+            LIMIT %s
+        ),
+        keyword_ranked AS (
+            SELECT id,
+                   ROW_NUMBER() OVER (
+                       ORDER BY ts_rank_cd(
+                           search_tsv,
+                           websearch_to_tsquery('english', %s)
+                       ) DESC
+                   ) AS k_rank
+            FROM metadata_docs
+            WHERE search_tsv @@ websearch_to_tsquery('english', %s)
+            ORDER BY ts_rank_cd(
+                search_tsv,
+                websearch_to_tsquery('english', %s)
+            ) DESC
+            LIMIT %s
+        ),
+        fused AS (
+            SELECT COALESCE(v.id, k.id) AS id,
+                   COALESCE(1.0 / (60 + v.v_rank), 0)
+                 + COALESCE(1.0 / (60 + k.k_rank), 0) AS rrf_score
+            FROM vector_ranked v
+            FULL OUTER JOIN keyword_ranked k ON v.id = k.id
+        )
+        SELECT m.chunk_content, f.rrf_score
+        FROM fused f
+        JOIN metadata_docs m ON m.id = f.id
+        ORDER BY f.rrf_score DESC
+        LIMIT %s;
         """
-        cursor.execute(sql, (query_vector, top_k))
+        # 参数顺序：vector_ranked 的 2 个 vector + 1 个 fetch_k
+        #         + keyword_ranked 的 3 个 question + 1 个 fetch_k
+        #         + 外层 LIMIT 的 top_k
+        cursor.execute(
+            sql,
+            (
+                query_vector, query_vector, fetch_k,
+                question, question, question, fetch_k,
+                top_k,
+            ),
+        )
         rows = cursor.fetchall()
         return [r["chunk_content"] for r in rows]
     finally:

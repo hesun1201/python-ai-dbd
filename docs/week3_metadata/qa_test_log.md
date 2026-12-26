@@ -1,18 +1,37 @@
-# Week 3 QA Test Log — Gap Analysis
+# Week 3/4 QA Test Log — Gap Analysis & Retrieval Optimization
 
-> **Current Status (last updated at v3)**
->
-> | Gap | Status | Owner / Next action |
-> |---|---|---|
-> | A — Q5 retrieval miss | ✅ FIXED (v2) | — |
-> | B — Total Comp scope | ✅ FIXED (v4) | — |
-> | C — ename uniqueness | ✅ FIXED (v4) | — |
-> | D — Rule 3 scope | ✅ FIXED (v4) | — |
-> | E — avg commission ambiguity | ✅ FIXED (v4) | — |
-> | F — Over-conservative refusal | ✅ FIXED (v3) | — |
->
-> **Next iteration (v4)**: fix Gaps B+C+D+E in `metadata_spec_en.md` only.
+> **Last updated at v5 (Week 4 Cut 1 complete)**
 
+## Gap Status — All Resolved ✅
+
+| Gap | Status | Version |
+|---|---|---|
+| A — Q5 retrieval miss (chunk dilution) | ✅ FIXED | v2 |
+| B — Total Comp scope (bonus excluded) | ✅ FIXED | v4 |
+| C — `ename` uniqueness constraint | ✅ FIXED | v4 |
+| D — Rule 3 scope (dept vs company-wide) | ✅ FIXED | v4 |
+| E — "average commission" ambiguity | ✅ FIXED | v4 |
+| F — Over-conservative INSUFFICIENT CONTEXT | ✅ FIXED | v3 |
+
+**Gap 关闭窗口：v1 → v4（4 个迭代，单变量纪律）。**
+
+## Optimization Layer Progress (Week 4)
+
+| Cut | Layer | Change | v# | Result | Verdict |
+|---|---|---|---|---|---|
+| 1 | Retrieval | Hybrid retrieval: vector + full-text with RRF (k=60) | v5 | 8/8 PASS, 0 regressions | **Neutral** — implementation correct, but 12-chunk corpus + strong bge-m3 means vector top-4 already clean; no new chunk inclusions on 8 eval questions OR 6 exact-token diagnostics |
+| 2 | Ranking | LLM-as-reranker (DeepSeek) | — | pending | pending |
+
+**当前评测基线：v5（8/8 PASS, hybrid retrieval active, no regression）。**
+
+## Next Action
+
+- **Cut 2 (v6)**: LLM-as-reranker — insert `rerank_chunks()` between `retrieve_chunks` and `generate_answer`.
+  - Single variable: ranking layer only (retrieval unchanged from v5).
+  - Success metric: does reranker reorder fused candidates such that more relevant chunk enters top 3–4?
+  - If neutral too: **retrieval ceiling confirmed on 12-chunk corpus** → proceed to Week 4 Cut 3 (permission isolation) / Week 5 (Text-to-SQL prompt injection).
+
+---
 
 # Week 3 QA Test Log — Gap Analysis (v1)
 
@@ -203,3 +222,58 @@
 - ✅ Zero regressions from v3
 - ✅ Single-variable discipline maintained across all iterations (v1→v2: chunk granularity; v2→v3: prompt; v3→v4: document content)
 - **Ready to proceed to Week 4 (DDL injection + permission isolation)**
+
+
+---
+
+# Week 4 QA Test Log — Gap Analysis (v5)
+
+## Test Setup — v5
+- Document: unchanged from v4
+- Chunks: 12 (unchanged)
+- Retriever: **Hybrid (vector + full-text) with RRF fusion (k=60)**, top_k=4, fetch_multiplier=5
+- LLM: deepseek-chat, temperature=0.0
+- **Single variable changed from v4**: Retrieval layer only.
+  - `ALTER TABLE metadata_docs ADD search_tsv tsvector GENERATED ALWAYS AS (to_tsvector('english', chunk_content)) STORED`
+  - `CREATE INDEX idx_metadata_docs_tsv ON metadata_docs USING GIN (search_tsv)`
+  - `services/rag_qa.py`: `retrieve_chunks` rewritten to CTE-based RRF (vector_ranked + keyword_ranked → fused)
+
+## Per-Question Results — v5 (original 8 questions)
+| # | Question | Verdict | Delta vs v4 | Notes |
+|---|---|---|---|---|
+| 1 | join emp & bonus | PASS++ | 持平 | 新出现 "tie-breaker" 建议 |
+| 2 | SMITH bonus | PASS | 持平 | |
+| 3 | avg commission | PASS+ | 持平 | |
+| 4 | headcount per dept | PASS+ | 持平 | |
+| 5 | OPERATIONS emps | PASS | 持平 | |
+| 6 | dept 20 total comp | PASS+ | 持平 | |
+| 7 | CEO of dept 50 | PASS | 微降 | v4 给了 "if existed" 示例 SQL，v5 未给 |
+| 8 | 总收入（中文） | PASS | 持平 | chunk preview 与 v4 逐字一致 |
+
+**Result: 8/8 PASS, 0 regressions.**
+
+## Retrieval-layer Diagnostics
+
+### Original 8 questions (debug_hybrid.py on Q1, Q7, Q8)
+- **Q1** (English): keyword path hit id=7 (Rule 1); vector path rank-1 also id=7 → RRF 0.0328 (double-hit). Top 4 = v4.
+- **Q7** (English, negative query): keyword path **0 hits** — tsquery `'salari' & 'ceo' & 'depart' & '50'` requires all 5 terms; `ceo` and `50` not in any chunk → AND-semantics kills it. Vector path returned 4 candidates (robust to non-existent terms).
+- **Q8** (Chinese): keyword path **0 hits** — `websearch_to_tsquery('english', '怎么计算员工的总收入')` treats the whole Chinese sentence as a single token. English dictionary has no Chinese tokenizer.
+
+### Additional 6 exact-token questions (scripts/eval_hybrid.py)
+- **0/6 top-4 unchanged** (pure vector vs hybrid RRF top 4 identical).
+- **3/6 had keyword hits**, but the hit chunks were **already vector-path rank 1** (id=8 for COALESCE, id=11 for ename constraint) → RRF re-scored them higher but didn't change top-4 membership.
+- **4/6 had 0 keyword hits** — AND semantics killed the query due to non-existent tokens (e.g., `say`, `list`, `chunk`, `mention`, `top`, `section` not in any chunk).
+
+## Conclusion — Hybrid retrieval is working; incremental value on 12-chunk corpus is neutral
+- **Implementation is correct**: RRF scores match expected math; double-hits elevate score as designed.
+- **Value is corpus-size dependent**: at 12 chunks with strong bge-m3 English embeddings, vector top-4 is already clean → hybrid has no room to demonstrate "vector-missed but keyword-rescued" chunks.
+- **This is a valid negative result**, not a defect. Hybrid retrieval is retained as infrastructure for future corpus growth (50–100+ chunks), where exact-token scenarios will become common.
+
+## Known Limitations
+- **Chinese full-text**: requires tokenizer extension (`zhparser` / `pg_jieba`).
+- **AND semantics on natural-language queries**: single non-existent token kills the whole tsquery. Acceptable because vector path handles negative queries robustly (Q7).
+- **Stop words**: `DOES NOT` becomes stop words → negative phrases cannot be matched by full-text.
+
+## Next Action
+- **Cut 2**: LLM-as-reranker (add `rerank_chunks()` using DeepSeek, re-order the 8-candidate fused list, take top 3–4).
+- Note: reranker has a **different optimization axis** than hybrid retrieval (precision on an already-good candidate pool, not recall expansion). Value can appear even if hybrid was neutral.
